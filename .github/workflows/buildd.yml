@@ -1,0 +1,507 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Generate project files
+        run: |
+          mkdir -p app/src/main/java/com/example/widget3d
+          mkdir -p app/src/main/res/layout
+          mkdir -p app/src/main/res/xml
+          mkdir -p app/src/main/res/values
+          mkdir -p app/src/main/res/drawable
+
+          cat << 'EOF' > settings.gradle.kts
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "Widget3D"
+          include(":app")
+          EOF
+
+          cat << 'EOF' > build.gradle.kts
+          plugins {
+              id("com.android.application") version "8.7.2" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+          }
+          EOF
+
+          cat << 'EOF' > gradle.properties
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          EOF
+
+          cat << 'EOF' > app/build.gradle.kts
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "com.example.widget3d"
+              compileSdk = 35
+
+              defaultConfig {
+                  applicationId = "com.example.widget3d"
+                  minSdk = 24
+                  targetSdk = 35
+                  versionCode = 2
+                  versionName = "2.0"
+              }
+
+              buildTypes {
+                  release {
+                      isMinifyEnabled = false
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+
+          dependencies {
+              implementation("androidx.core:core-ktx:1.15.0")
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/res/values/styles.xml
+          <resources>
+              <style name="WidgetBackground" parent="">
+                  <item name="android:background">@drawable/widget_bg_shape</item>
+              </style>
+          </resources>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/drawable/widget_bg_shape.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android">
+              <!-- Полупрозрачный темный фон в стиле HyperOS Blur -->
+              <solid android:color="#D918181A" />
+              <!-- Закругление углов точно под 2x2 виджет (28dp) -->
+              <corners android:radius="28dp" />
+              <stroke android:width="1dp" android:color="#1AFFFFFF" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <application
+                  android:allowBackup="true"
+                  android:label="Заяц 3D"
+                  android:supportsRtl="true"
+                  android:theme="@android:style/Theme.DeviceDefault">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <receiver
+                      android:name=".Widget3DProvider"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                          <action android:name="com.example.widget3d.ROTATE_LEFT" />
+                          <action android:name="com.example.widget3d.ROTATE_RIGHT" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.appwidget.provider"
+                          android:resource="@xml/widget_3d_info" />
+                  </receiver>
+
+              </application>
+          </manifest>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/layout/widget_3d.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:background="@drawable/widget_bg_shape"
+              android:clipToOutline="true">
+
+              <!-- Сама 3D модель зайца -->
+              <ImageView
+                  android:id="@+id/iv_3d_render"
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:contentDescription="3D Render"
+                  android:scaleType="centerInside"
+                  android:layout_margin="8dp" />
+
+              <!-- Скрытая сенсорная левая зона для вращения (свайп/тап) -->
+              <FrameLayout
+                  android:id="@+id/touch_left"
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:layout_toStartOf="@+id/center_divider"
+                  android:background="?android:attr/selectableItemBackground"
+                  android:clickable="true"
+                  android:focusable="true" />
+
+              <!-- Скрытая сенсорная правая зона для вращения (свайп/тап) -->
+              <FrameLayout
+                  android:id="@+id/touch_right"
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:layout_toEndOf="@+id/center_divider"
+                  android:background="?android:attr/selectableItemBackground"
+                  android:clickable="true"
+                  android:focusable="true" />
+
+              <View
+                  android:id="@+id/center_divider"
+                  android:layout_width="1dp"
+                  android:layout_height="match_parent"
+                  android:layout_centerInParent="true"
+                  android:visibility="invisible" />
+
+          </RelativeLayout>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/xml/widget_3d_info.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:initialLayout="@layout/widget_3d"
+              android:minWidth="140dp"
+              android:minHeight="140dp"
+              android:targetCellWidth="2"
+              android:targetCellHeight="2"
+              android:resizeMode="none"
+              android:updatePeriodMillis="86400000"
+              android:widgetCategory="home_screen" />
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/example/widget3d/MainActivity.kt
+          package com.example.widget3d
+
+          import android.app.Activity
+          import android.os.Bundle
+          import android.view.Gravity
+          import android.widget.TextView
+
+          class MainActivity : Activity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val tv = TextView(this).apply {
+                      text = "Установлено!\n\n1. Зажми пустое место на рабочем столе Poco → Виджеты → Заяц 3D.\n2. Перетащи его на экран.\n3. Тапай или проводи пальцем по левой/правой стороне виджета, чтобы крутить твою игрушку!\n\nРазреши приложению 'Автозапуск' в настройках телефона, чтобы все нажатия срабатывали моментально."
+                      textSize = 16f
+                      gravity = Gravity.CENTER
+                      setPadding(48, 48, 48, 48)
+                  }
+                  setContentView(tv)
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/example/widget3d/Offscreen3DRenderer.kt
+          package com.example.widget3d
+
+          import android.graphics.Bitmap
+          import android.opengl.EGL14
+          import android.opengl.GLES20
+          import android.opengl.Matrix
+          import java.nio.ByteBuffer
+          import java.nio.ByteOrder
+          import java.nio.FloatBuffer
+
+          class Offscreen3DRenderer(private val width: Int = 512, private val height: Int = 512) {
+
+              private val vertexShaderCode = """
+                  uniform mat4 uMVPMatrix;
+                  attribute vec4 vPosition;
+                  attribute vec4 aColor;
+                  varying vec4 vColor;
+                  void main() {
+                      gl_Position = uMVPMatrix * vPosition;
+                      vColor = aColor;
+                  }
+              """.trimIndent()
+
+              private val fragmentShaderCode = """
+                  precision mediump float;
+                  varying vec4 vColor;
+                  void main() {
+                      gl_FragColor = vColor;
+                  }
+              """.trimIndent()
+
+              // Упрощенная 3D-геометрия Зайца (уши, тело, зубы, кривые глаза)
+              private val vertices = floatArrayOf(
+                  // Тело (округлая трапеция)
+                  -0.3f, -0.6f,  0.2f,   0.3f, -0.6f,  0.2f,   0.0f,  0.4f,  0.2f,
+                  -0.3f, -0.6f, -0.2f,   0.3f, -0.6f, -0.2f,   0.0f,  0.4f, -0.2f,
+                  -0.3f, -0.6f,  0.2f,  -0.3f, -0.6f, -0.2f,   0.0f,  0.4f,  0.0f,
+                   0.3f, -0.6f,  0.2f,   0.3f, -0.6f, -0.2f,   0.0f,  0.4f,  0.0f,
+
+                  // Ухо Левое (вытянутое)
+                  -0.2f,  0.4f,  0.0f,  -0.1f,  0.8f,  0.0f,  -0.05f, 0.4f,  0.0f,
+                  -0.2f,  0.4f, -0.05f, -0.1f,  0.8f, -0.05f, -0.05f, 0.4f, -0.05f,
+
+                  // Ухо Правое (несимметричное)
+                   0.05f, 0.4f,  0.0f,   0.15f, 0.85f, 0.0f,   0.2f,  0.4f,  0.0f,
+                   0.05f, 0.4f, -0.05f,  0.15f, 0.85f, -0.05f,  0.2f,  0.4f, -0.05f,
+
+                  // Кривой левый глаз (черный)
+                  -0.18f, 0.2f,  0.21f, -0.06f, 0.22f, 0.21f, -0.12f, 0.08f, 0.21f,
+                  // Кривой правый глаз (черный)
+                   0.07f, 0.19f, 0.21f,  0.19f, 0.15f, 0.21f,  0.13f, 0.05f, 0.21f,
+
+                  // Зубы (белые)
+                  -0.06f, -0.1f, 0.21f,  0.0f,  -0.1f, 0.21f,  -0.04f, -0.2f, 0.21f,
+                   0.0f,  -0.1f, 0.21f,  0.06f, -0.1f, 0.21f,   0.02f, -0.2f, 0.21f,
+
+                  // Розовый пузик (овал снизу)
+                  -0.15f, -0.5f, 0.21f,  0.15f, -0.5f, 0.21f,   0.0f,  -0.35f, 0.21f
+              )
+
+              // Палитра твоего зайца
+              private val colors = floatArrayOf(
+                  // Тело (грязновато-белый фетр)
+                  0.93f, 0.93f, 0.91f, 1f,  0.93f, 0.93f, 0.91f, 1f,  0.93f, 0.93f, 0.91f, 1f,
+                  0.93f, 0.93f, 0.91f, 1f,  0.93f, 0.93f, 0.91f, 1f,  0.93f, 0.93f, 0.91f, 1f,
+                  0.93f, 0.93f, 0.91f, 1f,  0.93f, 0.93f, 0.91f, 1f,  0.93f, 0.93f, 0.91f, 1f,
+                  0.93f, 0.93f, 0.91f, 1f,  0.93f, 0.93f, 0.91f, 1f,  0.93f, 0.93f, 0.91f, 1f,
+
+                  // Ухо левое
+                  0.93f, 0.93f, 0.91f, 1f,  0.95f, 0.65f, 0.68f, 1f,  0.93f, 0.93f, 0.91f, 1f,
+                  0.93f, 0.93f, 0.91f, 1f,  0.95f, 0.65f, 0.68f, 1f,  0.93f, 0.93f, 0.91f, 1f,
+
+                  // Ухо правое
+                  0.93f, 0.93f, 0.91f, 1f,  0.95f, 0.65f, 0.68f, 1f,  0.93f, 0.93f, 0.91f, 1f,
+                  0.93f, 0.93f, 0.91f, 1f,  0.95f, 0.65f, 0.68f, 1f,  0.93f, 0.93f, 0.91f, 1f,
+
+                  // Левый кривой глаз (черная ткань)
+                  0.08f, 0.08f, 0.08f, 1f,  0.08f, 0.08f, 0.08f, 1f,  0.08f, 0.08f, 0.08f, 1f,
+                  // Правый кривой глаз
+                  0.08f, 0.08f, 0.08f, 1f,  0.08f, 0.08f, 0.08f, 1f,  0.08f, 0.08f, 0.08f, 1f,
+
+                  // Зубы левый и правый (белый фетр)
+                  1.0f,  1.0f,  1.0f,  1f,  1.0f,  1.0f,  1.0f,  1f,  1.0f,  1.0f,  1.0f,  1f,
+                  1.0f,  1.0f,  1.0f,  1f,  1.0f,  1.0f,  1.0f,  1f,  1.0f,  1.0f,  1.0f,  1f,
+
+                  // Розовый пузик
+                  0.95f, 0.55f, 0.60f, 1f,  0.95f, 0.55f, 0.60f, 1f,  0.95f, 0.55f, 0.60f, 1f
+              )
+
+              fun renderFrame(angleY: Float): Bitmap {
+                  val eglDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+                  val version = IntArray(2)
+                  EGL14.eglInitialize(eglDisplay, version, 0, version, 1)
+
+                  val configAttribs = intArrayOf(
+                      EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                      EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT,
+                      EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8,
+                      EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
+                      EGL14.EGL_DEPTH_SIZE, 16,
+                      EGL14.EGL_NONE
+                  )
+                  val configs = arrayOfNulls<android.opengl.EGLConfig>(1)
+                  val numConfigs = IntArray(1)
+                  EGL14.eglChooseConfig(eglDisplay, configAttribs, 0, configs, 0, 1, numConfigs, 0)
+
+                  val contextAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)
+                  val eglContext = EGL14.eglCreateContext(eglDisplay, configs[0], EGL14.EGL_NO_CONTEXT, contextAttribs, 0)
+
+                  val surfaceAttribs = intArrayOf(EGL14.EGL_WIDTH, width, EGL14.EGL_HEIGHT, height, EGL14.EGL_NONE)
+                  val eglSurface = EGL14.eglCreatePbufferSurface(eglDisplay, configs[0], surfaceAttribs, 0)
+                  EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)
+
+                  GLES20.glViewport(0, 0, width, height)
+                  GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+                  // Прозрачный бэкграунд для бесшовной интеграции с карточкой виджета
+                  GLES20.glClearColor(0.0f, 0.0f, 0.0f, 0.0f)
+                  GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+
+                  val program = createProgram(vertexShaderCode, fragmentShaderCode)
+                  GLES20.glUseProgram(program)
+
+                  val mvpMatrix = FloatArray(16)
+                  val projection = FloatArray(16)
+                  val view = FloatArray(16)
+                  val model = FloatArray(16)
+                  val vp = FloatArray(16)
+
+                  Matrix.perspectiveM(projection, 0, 42f, width.toFloat() / height, 0.1f, 100f)
+                  Matrix.setLookAtM(view, 0, 0f, 0.1f, 2.5f, 0f, 0.1f, 0f, 0f, 1f, 0f)
+                  Matrix.setRotateM(model, 0, angleY, 0f, 1f, 0f)
+                  Matrix.multiplyMM(vp, 0, projection, 0, view, 0)
+                  Matrix.multiplyMM(mvpMatrix, 0, vp, 0, model, 0)
+
+                  val vertexBuffer = createFloatBuffer(vertices)
+                  val colorBuffer = createFloatBuffer(colors)
+
+                  val posHandle = GLES20.glGetAttribLocation(program, "vPosition")
+                  GLES20.glEnableVertexAttribArray(posHandle)
+                  GLES20.glVertexAttribPointer(posHandle, 3, GLES20.GL_FLOAT, false, 0, vertexBuffer)
+
+                  val colorHandle = GLES20.glGetAttribLocation(program, "aColor")
+                  GLES20.glEnableVertexAttribArray(colorHandle)
+                  GLES20.glVertexAttribPointer(colorHandle, 4, GLES20.GL_FLOAT, false, 0, colorBuffer)
+
+                  val mvpHandle = GLES20.glGetUniformLocation(program, "uMVPMatrix")
+                  GLES20.glUniformMatrix4fv(mvpHandle, 1, false, mvpMatrix, 0)
+
+                  GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, vertices.size / 3)
+                  GLES20.glFinish()
+
+                  val pixelBuffer = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder())
+                  GLES20.glReadPixels(0, 0, width, height, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixelBuffer)
+
+                  val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                  bitmap.copyPixelsFromBuffer(pixelBuffer)
+
+                  val flipMatrix = android.graphics.Matrix().apply { postScale(1f, -1f, width / 2f, height / 2f) }
+                  val finalBitmap = Bitmap.createBitmap(bitmap, 0, 0, width, height, flipMatrix, true)
+
+                  EGL14.eglMakeCurrent(eglDisplay, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+                  EGL14.eglDestroySurface(eglDisplay, eglSurface)
+                  EGL14.eglDestroyContext(eglDisplay, eglContext)
+                  EGL14.eglTerminate(eglDisplay)
+
+                  return finalBitmap
+              }
+
+              private fun createFloatBuffer(data: FloatArray): FloatBuffer =
+                  ByteBuffer.allocateDirect(data.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
+                      put(data)
+                      position(0)
+                  }
+
+              private fun createProgram(vs: String, fs: String): Int {
+                  val vShader = GLES20.glCreateShader(GLES20.GL_VERTEX_SHADER).also {
+                      GLES20.glShaderSource(it, vs); GLES20.glCompileShader(it)
+                  }
+                  val fShader = GLES20.glCreateShader(GLES20.GL_FRAGMENT_SHADER).also {
+                      GLES20.glShaderSource(it, fs); GLES20.glCompileShader(it)
+                  }
+                  return GLES20.glCreateProgram().also {
+                      GLES20.glAttachShader(it, vShader)
+                      GLES20.glAttachShader(it, fShader)
+                      GLES20.glLinkProgram(it)
+                  }
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/example/widget3d/Widget3DProvider.kt
+          package com.example.widget3d
+
+          import android.app.PendingIntent
+          import android.appwidget.AppWidgetManager
+          import android.appwidget.AppWidgetProvider
+          import android.content.ComponentName
+          import android.content.Context
+          import android.content.Intent
+          import android.widget.RemoteViews
+
+          class Widget3DProvider : AppWidgetProvider() {
+
+              companion object {
+                  const val ACTION_ROTATE_LEFT = "com.example.widget3d.ROTATE_LEFT"
+                  const val ACTION_ROTATE_RIGHT = "com.example.widget3d.ROTATE_RIGHT"
+                  private const val PREFS_NAME = "widget_3d_prefs"
+                  private const val KEY_ANGLE = "angle_y"
+              }
+
+              override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+                  for (appWidgetId in appWidgetIds) {
+                      updateWidget(context, appWidgetManager, appWidgetId)
+                  }
+              }
+
+              override fun onReceive(context: Context, intent: Intent) {
+                  super.onReceive(context, intent)
+                  val delta = when (intent.action) {
+                      ACTION_ROTATE_LEFT -> -20f
+                      ACTION_ROTATE_RIGHT -> 20f
+                      else -> return
+                  }
+
+                  val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                  val newAngle = (prefs.getFloat(KEY_ANGLE, 20f) + delta) % 360f
+                  prefs.edit().putFloat(KEY_ANGLE, newAngle).apply()
+
+                  val manager = AppWidgetManager.getInstance(context)
+                  val ids = manager.getAppWidgetIds(ComponentName(context, Widget3DProvider::class.java))
+                  onUpdate(context, manager, ids)
+              }
+
+              private fun updateWidget(context: Context, manager: AppWidgetManager, widgetId: Int) {
+                  val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                  val angle = prefs.getFloat(KEY_ANGLE, 20f)
+
+                  val bitmap = Offscreen3DRenderer(512, 512).renderFrame(angle)
+
+                  val views = RemoteViews(context.packageName, R.layout.widget_3d).apply {
+                      setImageViewBitmap(R.id.iv_3d_render, bitmap)
+                      setOnClickPendingIntent(R.id.touch_left, getPendingIntent(context, ACTION_ROTATE_LEFT, 1))
+                      setOnClickPendingIntent(R.id.touch_right, getPendingIntent(context, ACTION_ROTATE_RIGHT, 2))
+                  }
+
+                  manager.updateAppWidget(widgetId, views)
+              }
+
+              private fun getPendingIntent(context: Context, action: String, reqCode: Int): PendingIntent {
+                  val intent = Intent(context, Widget3DProvider::class.java).apply { this.action = action }
+                  return PendingIntent.getBroadcast(
+                      context, reqCode, intent,
+                      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                  )
+              }
+          }
+          EOF
+
+      - name: Build Debug APK
+        run: gradle assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Widget3D-app
+          path: app/build/outputs/apk/debug/app-debug.apk
